@@ -36,6 +36,7 @@ Item {
   property string splitRepoPath: ""
   property string splitSourceLabel: ""
   property bool formWriteHandoff: false
+  property bool formChatOnly: false
   property string formHandoffGoal: ""
   property string formHandoffSuccess: ""
   property string renameName: ""
@@ -408,6 +409,7 @@ Item {
     root.formName = ""
     root.formFocus = "name"
     root.formWriteHandoff = false
+    root.formChatOnly = false
     root.formHandoffGoal = ""
     root.formHandoffSuccess = ""
     root.clearCommandError()
@@ -598,7 +600,6 @@ Item {
       root.showCommandError("Cannot split", "Missing source task or repo path.")
       return
     }
-    let handoffPath = ""
     if (root.formWriteHandoff) {
       const goal = String(root.formHandoffGoal || "").trim()
       const success = String(root.formHandoffSuccess || "").trim()
@@ -612,19 +613,19 @@ Item {
         root.formFocus = "success"
         return
       }
-      const markdown = Model.buildHandoffMarkdown(goal, success)
-      handoffPath = (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/tsk-handoff-draft.md"
-      handoffDraftFile.path = handoffPath
-      handoffDraftFile.setText(markdown)
     }
     const args = [
-      "task", "new", name,
-      "--repo-path", root.splitRepoPath,
-      "--from-workspace", root.splitSourceId
+      "task", "fork", name,
+      "--repo-path", root.splitRepoPath
     ]
-    if (handoffPath) {
-      args.push("--handoff")
-      args.push(handoffPath)
+    if (root.formChatOnly) {
+      args.push("--no-worktree")
+    } else {
+      args.push("--from-workspace", root.splitSourceId)
+    }
+    if (root.formWriteHandoff) {
+      args.push("--goal", String(root.formHandoffGoal || "").trim())
+      args.push("--success", String(root.formHandoffSuccess || "").trim())
     }
     root.runTsk(args, "split")
   }
@@ -684,7 +685,7 @@ Item {
   function cycleFormFocus(delta) {
     let fields
     if (root.screen === "split") {
-      fields = ["name", "handoff"]
+      fields = ["name", "chatonly", "handoff"]
       if (root.formWriteHandoff) fields = fields.concat(["goal", "success"])
     } else {
       fields = ["repo", "name"]
@@ -718,6 +719,10 @@ Item {
       root.formWriteHandoff = !root.formWriteHandoff
       if (!root.formWriteHandoff && (root.formFocus === "goal" || root.formFocus === "success"))
         root.formFocus = "handoff"
+      return true
+    }
+    if (root.formFocus === "chatonly" && event.key === Qt.Key_Space) {
+      root.formChatOnly = !root.formChatOnly
       return true
     }
     if (root.formFocus === "name") {
@@ -1030,13 +1035,6 @@ Item {
       root.maybeFinishSwitchFeedback()
       if (root.opened && root.screen === "list") root.reloadAll()
     }
-  }
-
-  FileView {
-    id: handoffDraftFile
-    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/tsk-handoff-draft.md"
-    watchChanges: false
-    printErrors: false
   }
 
   // Same idea as omarchy's delayed "Launching X…" OSD: stay quiet on a fast
@@ -1710,6 +1708,22 @@ Item {
 
             Toggle {
               width: parent.width
+              label: "Chat only"
+              description: root.formChatOnly
+                ? "Same checkout — no new worktree / jj workspace"
+                : "New linked worktree / jj workspace from source"
+              checked: root.formChatOnly
+              hasCursor: root.formFocus === "chatonly"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: {
+                root.formChatOnly = !root.formChatOnly
+                root.formFocus = "chatonly"
+              }
+            }
+
+            Toggle {
+              width: parent.width
               label: "Write HANDOFF"
               description: root.formWriteHandoff
                 ? "Create workspace/HANDOFF.md with Goal and Success criteria"
@@ -1823,7 +1837,7 @@ Item {
           text: {
             const details = root.errorDetail.length > 0 ? "Show details · " : ""
             if (root.screen === "new") return details + "Tab fields · ↑↓ repo · Space toggle · Enter create · Esc back"
-            if (root.screen === "split") return details + "Tab fields · Space handoff · Enter split · Esc back"
+            if (root.screen === "split") return details + "Tab fields · Space toggles · Enter fork · Esc back"
             if (root.screen === "rename") return details + "Enter save · Esc back"
             if (root.screen === "progress") return root.progressDone ? "Enter close" : "Creating…"
             if (root.tab === "archived") return details + "↵ restore · ⌥n new · ⌥e rename · ⌥⇧d delete · ←→ tabs"
