@@ -144,8 +144,8 @@ pub use trace::{
     event as trace_event, format_report, tail_raw, trace_path,
 };
 pub use vcs::{
-    current_branch, detect_vcs_root, read_origin_remote_url, remote_to_browse_url, repo_label,
-    vcs_kind_at, VcsKind,
+    current_branch, detect_vcs_root, is_jj_stale_error, read_origin_remote_url,
+    reconnect_jj_workspace, remote_to_browse_url, repo_label, vcs_kind_at, VcsKind,
 };
 pub use version::{
     build_version_info, format_version_long, format_version_short, version_info, VersionInfo,

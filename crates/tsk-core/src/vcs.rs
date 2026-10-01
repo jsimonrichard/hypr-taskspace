@@ -157,6 +157,16 @@ pub fn reconnect_jj_workspace(checkout: &Path) -> Result<()> {
     )
 }
 
+/// True when `text` looks like a jj stale working-copy failure.
+///
+/// Used by UIs to offer consentful `jj workspace update-stale` recovery.
+pub fn is_jj_stale_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("working copy is stale")
+        || lower.contains("workspace update-stale")
+        || (lower.contains("stale") && lower.contains("update-stale"))
+}
+
 /// Ensure a task's managed checkout is usable before opening a terminal or similar.
 pub fn ensure_task_checkout_ready(task: &Task, config: &crate::config::TskConfig) -> Result<()> {
     if !crate::task_paths::is_managed_task_checkout(
@@ -1729,6 +1739,14 @@ mod tests {
             Some(repo.as_path())
         );
         assert_eq!(vcs_kind_at(&repo), Some(VcsKind::Git));
+    }
+
+    #[test]
+    fn is_jj_stale_error_matches_hint_text() {
+        assert!(is_jj_stale_error(
+            "Error: The working copy is stale\nHint: Run `jj workspace update-stale` to recover.\n"
+        ));
+        assert!(!is_jj_stale_error("fatal: not a git repository"));
     }
 
     #[test]

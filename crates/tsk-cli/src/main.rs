@@ -578,6 +578,16 @@ enum CheckoutCommands {
         #[arg(long, value_name = "REV")]
         from: Option<String>,
     },
+    /// Run `jj workspace update-stale` on a checkout (consentful recovery).
+    #[command(visible_alias = "u")]
+    UpdateStale {
+        /// Checkout path (default: cwd or --task checkout)
+        #[arg(value_name = "PATH")]
+        path: Option<std::path::PathBuf>,
+        /// Resolve the checkout from this task id/name
+        #[arg(long, value_name = "NAME_OR_ID")]
+        task: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -907,6 +917,9 @@ fn run() -> Result<()> {
         },
         Commands::Checkout { command } => match command {
             CheckoutCommands::Add { suffix, from } => cmd_checkout_add(&suffix, from.as_deref()),
+            CheckoutCommands::UpdateStale { path, task } => {
+                cmd_checkout_update_stale(path.as_deref(), task.as_deref())
+            }
         },
         Commands::Repo { command } => match command {
             RepoCommands::Add { dir } => cmd_repo_add(dir.as_deref()),
@@ -1723,6 +1736,21 @@ fn cmd_checkout_add(suffix: &str, from: Option<&str>) -> Result<()> {
         env_task_id.as_deref(),
     )?;
     println!("{}", dest.display());
+    Ok(())
+}
+
+fn cmd_checkout_update_stale(path: Option<&std::path::Path>, task: Option<&str>) -> Result<()> {
+    let checkout = if let Some(path) = path {
+        path.to_path_buf()
+    } else if let Some(name) = task {
+        let t = client()?.resolve_task(name)?;
+        t.repo_path
+    } else {
+        let cwd = std::env::current_dir().map_err(|source| TskError::Other(source.to_string()))?;
+        detect_vcs_root(Some(&cwd)).ok_or_else(|| TskError::NotARepo { path: cwd })?
+    };
+    tsk_core::reconnect_jj_workspace(&checkout)?;
+    println!("Updated stale workspace: {}", checkout.display());
     Ok(())
 }
 

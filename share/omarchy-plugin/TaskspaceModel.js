@@ -99,6 +99,14 @@ function commandOutput(stdout, stderr) {
   return err || out
 }
 
+function isJjStaleError(detail) {
+  var text = String(detail || "").toLowerCase()
+  if (!text) return false
+  if (text.indexOf("working copy is stale") >= 0) return true
+  if (text.indexOf("workspace update-stale") >= 0) return true
+  return text.indexOf("stale") >= 0 && text.indexOf("update-stale") >= 0
+}
+
 function commandErrorSummary(detail) {
   var text = String(detail || "").replace(/\r/g, "").trim()
   if (!text) return ""

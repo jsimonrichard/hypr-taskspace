@@ -54,6 +54,11 @@ Item {
   property string confirmAction: ""
   property string confirmId: ""
   property string confirmLabel: ""
+  property var lastActionArgs: []
+  property string lastActionKind: ""
+  property string pendingStaleTaskId: ""
+  property string pendingStalePath: ""
+  property bool staleRetryUsed: false
   property bool selectCurrentOnRebuild: false
   property int switchSerial: 0
   property bool switchPending: false
@@ -503,10 +508,46 @@ Item {
       return false
     }
     root.actionKind = kind || "command"
+    if (root.actionKind !== "update-stale") {
+      root.lastActionArgs = args.slice ? args.slice(0) : args
+      root.lastActionKind = root.actionKind
+      root.staleRetryUsed = false
+    }
     actionProc.outText = ""
     actionProc.errText = ""
     actionProc.command = [root.tskCmd].concat(args)
     actionProc.running = true
+    return true
+  }
+
+  function offerStaleRecovery(kind, detail) {
+    if (root.staleRetryUsed) return false
+    if (!Model.isJjStaleError(detail)) return false
+    let taskId = ""
+    let path = ""
+    const args = root.lastActionArgs || []
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === "--repo-path" && i + 1 < args.length) path = String(args[i + 1] || "")
+      if (args[i] === "--task" && i + 1 < args.length) taskId = String(args[i + 1] || "")
+    }
+    if (!taskId && (kind === "restore" || kind === "switch" || kind === "archive" || kind === "delete" || kind === "rename")) {
+      if (args.length >= 3) taskId = String(args[2] || "")
+    }
+    if (!path && root.splitRepoPath) path = root.splitRepoPath
+    if (!taskId && !path) {
+      const row = root.selectedRow()
+      if (row && row.taskId) taskId = String(row.taskId || "")
+      if (row) path = Model.splitRepoPath(row) || String(row.repo_path || "")
+    }
+    if (!taskId && !path) return false
+    root.pendingStaleTaskId = taskId
+    root.pendingStalePath = path
+    root.openConfirm(
+      "update-stale",
+      taskId || path,
+      taskId || path,
+      "Jj working copy is stale. Run update-stale and retry?"
+    )
     return true
   }
 
@@ -673,6 +714,19 @@ Item {
     const action = root.confirmAction
     const id = root.confirmId
     confirmDialog.opened = false
+    if (action === "update-stale") {
+      const args = ["checkout", "update-stale"]
+      if (root.pendingStaleTaskId)
+        args.push("--task", root.pendingStaleTaskId)
+      else if (root.pendingStalePath)
+        args.push(root.pendingStalePath)
+      else {
+        root.showCommandError("Cannot update stale", "No checkout path or task id available.")
+        return
+      }
+      root.runTsk(args, "update-stale")
+      return
+    }
     if (action === "archive") root.runTsk(["task", "archive", id], "archive")
     else if (action === "restore") {
       root.beginActionSwitch("Restoring " + root.confirmLabel + "…", "󱓝")
@@ -925,6 +979,22 @@ Item {
       const kind = root.actionKind
       const failed = Number(exitCode) !== 0
       root.actionKind = ""
+      if (kind === "update-stale") {
+        if (failed) {
+          root.showCommandError("Could not update stale workspace", detail)
+          return
+        }
+        root.staleRetryUsed = true
+        const retryArgs = root.lastActionArgs
+        const retryKind = root.lastActionKind
+        if (retryArgs && retryArgs.length && retryKind && retryKind !== "update-stale")
+          root.runTsk(retryArgs, retryKind)
+        else
+          root.clearCommandError()
+        return
+      }
+      if (failed && root.offerStaleRecovery(kind, detail))
+        return
       if (kind === "create" || kind === "split") {
         if (failed) {
           root.screen = kind === "split" ? "split" : "new"
