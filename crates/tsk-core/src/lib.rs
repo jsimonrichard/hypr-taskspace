@@ -79,8 +79,8 @@ pub use dev_session::{
 pub use distrobox::create_container_with_progress;
 pub use error::{Result, TskError};
 pub use handoff::{
-    handoff_path, handoff_template, sample_handoff_markdown, Handoff, HandoffMeta,
-    OPTIONAL_HEADINGS, REQUIRED_HEADINGS,
+    handoff_from_goal_success, handoff_path, handoff_template, sample_handoff_markdown, Handoff,
+    HandoffMeta, OPTIONAL_HEADINGS, REQUIRED_HEADINGS,
 };
 pub use hypr_log::{clear_log as clear_hypr_log, hypr_log_path, tail_raw as tail_hypr_log};
 pub use hyprland_events::{

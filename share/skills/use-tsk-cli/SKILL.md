@@ -36,7 +36,8 @@ tsk install agents [--force]
 
 ## Split / fork
 
-- CLI: `--from-current` / `--from` / `--from-workspace`
+- CLI: `tsk task fork <name>` (defaults to `--from-current`; `--no-worktree` for chat-only)
+- Also: `--from` / `--from-workspace` / `--handoff` / `--goal`+`--success` / `--open-editor`
 - Omarchy overlay: **Alt+S** Split (optional Write HANDOFF)
 - Sibling WC in same task: `tsk checkout add <suffix>` (default fork = current)
 

@@ -9,18 +9,18 @@ use tsk_core::{
     install_chromium, install_chromium_status, install_hypr, install_hypr_status,
     install_omarchy_plugin, install_omarchy_prod, install_systemd_status, install_walker,
     install_walker_status, install_waybar, install_waybar_status, is_daemon_running, is_dev_config,
-    is_http_url, is_systemd_unit_installed, launch_exec, launch_task_tui, live_windows_path,
-    load_config, load_dev_config, load_repos, maybe_reexec_dev_session, normalize_desktop_env,
-    ping_daemon, profile_for_config, quattro_hypr_present, read_live_windows, read_task_session,
-    reconcile_stale_dev_session, register_repo, repo_label, restore_saved, run_doctor_checks,
-    run_native_host, session_path, stop_daemon, systemctl_is_active, systemd_restart,
-    systemd_start, systemd_stop, tail_hypr_log, tail_raw, trace_path, uninstall_hypr,
-    uninstall_waybar, unregister_repo, version_info, walker_exec, walker_terminal,
-    walker_watch_launch, workspace_module_key, AgentsInstallOpts, ControlUi, DaemonClient,
-    DaemonServer, ForkFrom, InstallAllOptions, InstallBinsOptions, InstallChromiumOptions,
-    InstallHyprOptions, InstallPluginOptions, InstallProfile, InstallWalkerOptions,
-    InstallWaybarOptions, OmarchyInstallOptions, Registry, Result, TaskRepoSource, TaskService,
-    TaskStatus, TskError,
+    is_http_url, is_scratch_task, is_systemd_unit_installed, launch_exec, launch_task_tui,
+    live_windows_path, load_config, load_dev_config, load_repos, maybe_reexec_dev_session,
+    normalize_desktop_env, ping_daemon, profile_for_config, quattro_hypr_present,
+    read_live_windows, read_task_session, reconcile_stale_dev_session, register_repo, repo_label,
+    restore_saved, run_doctor_checks, run_native_host, session_path, stop_daemon,
+    systemctl_is_active, systemd_restart, systemd_start, systemd_stop, tail_hypr_log, tail_raw,
+    trace_path, uninstall_hypr, uninstall_waybar, unregister_repo, version_info, walker_exec,
+    walker_terminal, walker_watch_launch, workspace_module_key, AgentsInstallOpts, ControlUi,
+    DaemonClient, DaemonServer, ForkFrom, InstallAllOptions, InstallBinsOptions,
+    InstallChromiumOptions, InstallHyprOptions, InstallPluginOptions, InstallProfile,
+    InstallWalkerOptions, InstallWaybarOptions, OmarchyInstallOptions, Registry, Result,
+    TaskRepoSource, TaskService, TaskStatus, TskError,
 };
 
 #[derive(Parser)]
@@ -454,6 +454,44 @@ enum TaskCommands {
         #[arg(long, value_name = "FILE")]
         handoff: Option<String>,
     },
+    /// Fork a sibling task from the current (or named) checkout.
+    #[command(visible_alias = "f")]
+    Fork {
+        name: String,
+        #[arg(long, help = "Do not switch into the new task after creating it")]
+        no_switch: bool,
+        #[arg(
+            long,
+            help = "Same checkout, no new worktree / jj workspace (chat-only split)"
+        )]
+        no_worktree: bool,
+        #[arg(
+            long,
+            help = "Source checkout path (default: current task source or cwd repo)"
+        )]
+        repo_path: Option<std::path::PathBuf>,
+        /// Git commit-ish or jj revset to use as the new checkout's parent.
+        #[arg(long, value_name = "REV", conflicts_with_all = ["from_current", "from_workspace"])]
+        from: Option<String>,
+        /// Fork from the current checkout's HEAD / working-copy change (default for linked forks).
+        #[arg(long, conflicts_with_all = ["from", "from_workspace"])]
+        from_current: bool,
+        /// Fork from this jj workspace or tsk task checkout (same repo).
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["from", "from_current"])]
+        from_workspace: Option<String>,
+        /// Write a HANDOFF.md from this file (`-` = stdin) after create.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["goal", "success"])]
+        handoff: Option<String>,
+        /// Goal paragraph for a new HANDOFF (requires --success).
+        #[arg(long, conflicts_with = "handoff")]
+        goal: Option<String>,
+        /// Success criteria body for a new HANDOFF (requires --goal).
+        #[arg(long, conflicts_with = "handoff")]
+        success: Option<String>,
+        /// Open the editor on the new task after create.
+        #[arg(long)]
+        open_editor: bool,
+    },
     #[command(visible_alias = "l")]
     List {
         #[arg(long)]
@@ -812,6 +850,31 @@ fn run() -> Result<()> {
                 from_current,
                 from_workspace.as_deref(),
                 handoff.as_deref(),
+            ),
+            TaskCommands::Fork {
+                name,
+                no_switch,
+                no_worktree,
+                repo_path,
+                from,
+                from_current,
+                from_workspace,
+                handoff,
+                goal,
+                success,
+                open_editor,
+            } => cmd_task_fork(
+                &name,
+                !no_switch,
+                no_worktree,
+                repo_path.as_deref(),
+                from.as_deref(),
+                from_current,
+                from_workspace.as_deref(),
+                handoff.as_deref(),
+                goal.as_deref(),
+                success.as_deref(),
+                open_editor,
             ),
             TaskCommands::List { json, archived } => cmd_task_list(json, archived),
             TaskCommands::Switch { name_or_id } => cmd_task_switch(&name_or_id),
@@ -1749,6 +1812,130 @@ fn cmd_task_new(
         }
     }
     Ok(())
+}
+
+fn cmd_task_fork(
+    name: &str,
+    switch: bool,
+    no_worktree: bool,
+    repo_path: Option<&std::path::Path>,
+    from: Option<&str>,
+    from_current: bool,
+    from_workspace: Option<&str>,
+    handoff: Option<&str>,
+    goal: Option<&str>,
+    success: Option<&str>,
+    open_editor: bool,
+) -> Result<()> {
+    let explicit_fork = from.is_some() || from_current || from_workspace.is_some();
+    if no_worktree && explicit_fork {
+        return Err(TskError::Other(
+            "chat-only --no-worktree cannot be combined with --from / --from-current / --from-workspace"
+                .into(),
+        ));
+    }
+    if goal.is_some() != success.is_some() {
+        return Err(TskError::Other(
+            "Use both --goal and --success together (or pass --handoff)".into(),
+        ));
+    }
+
+    let handoff_markdown = if let Some(path) = handoff {
+        Some(read_handoff_input(Some(path))?)
+    } else if let (Some(g), Some(s)) = (goal, success) {
+        Some(tsk_core::handoff_from_goal_success(g, s)?)
+    } else {
+        None
+    };
+
+    let resolved_repo = resolve_fork_repo_path(repo_path, from_workspace)?;
+    let fork_from = if no_worktree {
+        ForkFrom::Default
+    } else if explicit_fork {
+        parse_task_fork_from(from, from_current, from_workspace)?
+    } else {
+        // Linked fork defaults to the live checkout (@ / HEAD).
+        ForkFrom::Current {
+            fallback_task_id: std::env::var("TSK_TASK_ID")
+                .ok()
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty()),
+        }
+    };
+
+    let repo = TaskRepoSource::Path(resolved_repo);
+    let repo_options = tsk_core::TaskRepoOptions {
+        create_worktree: !no_worktree,
+        container_isolation: false,
+        defer_container_create: false,
+        fork_from,
+    };
+    let task = client()?.create_task(
+        name,
+        switch,
+        repo,
+        repo_options,
+        handoff_markdown.as_deref(),
+    )?;
+    println!(
+        "Forked task {} → workspaces {}-1..{}-{}",
+        task.id, task.id, task.id, task.workspace_count
+    );
+    println!(
+        "Repo: {} ({})",
+        repo_label(&task.repo_path),
+        task.repo_path.display()
+    );
+    if handoff_markdown.is_some() {
+        let cfg = load_config()?;
+        let path = tsk_core::handoff_path(&tsk_core::task_data_dir(&cfg, &task.id));
+        println!("Handoff: {}", path.display());
+    }
+    if open_editor {
+        client()?.open_editor(Some(&task.id))?;
+    }
+    Ok(())
+}
+
+/// Resolve the source checkout for `tsk task fork`.
+fn resolve_fork_repo_path(
+    repo_path: Option<&std::path::Path>,
+    from_workspace: Option<&str>,
+) -> Result<std::path::PathBuf> {
+    if let Some(path) = repo_path {
+        return Ok(path.to_path_buf());
+    }
+    let svc = client()?;
+    if let Some(name) = from_workspace {
+        let task = svc.resolve_task(name)?;
+        if let Some(source) = task
+            .source_repo_path
+            .as_ref()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            return Ok(source.clone());
+        }
+        if !task.repo_path.as_os_str().is_empty() {
+            return Ok(task.repo_path);
+        }
+        return Err(TskError::ScratchHasNoLinkedRepo { id: task.id });
+    }
+    if let Ok(task) = resolve_current_or_named_task(None) {
+        if let Some(source) = task
+            .source_repo_path
+            .as_ref()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            return Ok(source.clone());
+        }
+        if !is_scratch_task(&task) && !task.repo_path.as_os_str().is_empty() {
+            return Ok(task.repo_path);
+        }
+    }
+    let cwd = std::env::current_dir().map_err(|source| TskError::Other(source.to_string()))?;
+    let root = detect_vcs_root(Some(&cwd))
+        .ok_or_else(|| TskError::NoCheckoutToFork { path: cwd.clone() })?;
+    Ok(root)
 }
 
 fn read_handoff_input(from: Option<&str>) -> Result<String> {

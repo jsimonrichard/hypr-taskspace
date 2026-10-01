@@ -127,6 +127,9 @@ tsk task new hotfix --from main      # explicit git commit-ish or jj revset
 tsk task new next --from-workspace t231590d8
 tsk task new iso --container         # experimental Distrobox isolation
 tsk task new followup --from-current --handoff ./HANDOFF.md
+tsk task fork followup               # sibling from current checkout (@ / HEAD)
+tsk task fork chatty --no-worktree   # same checkout, new task (chat-only)
+tsk task fork next --goal "…" --success "1. …" --open-editor
 tsk task handoff                     # print workspace/HANDOFF.md path
 tsk task handoff --validate          # fail closed if missing/invalid
 tsk task instruct --from ./brief.md  # write/replace HANDOFF.md

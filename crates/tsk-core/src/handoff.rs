@@ -342,6 +342,49 @@ Ship the handoff API.
 "#
 }
 
+/// Build validating HANDOFF markdown from a Goal paragraph and Success criteria body.
+///
+/// Other required sections are stubbed so overlay / `tsk task fork` can fail closed only
+/// on empty Goal or Success.
+pub fn handoff_from_goal_success(goal: &str, success: &str) -> Result<String> {
+    let goal = goal.trim();
+    let success = success.trim();
+    if goal.is_empty() {
+        return Err(TskError::InvalidHandoff {
+            path: PathBuf::from("HANDOFF.md"),
+            reason: "Goal is required".into(),
+        });
+    }
+    if success.is_empty() {
+        return Err(TskError::InvalidHandoff {
+            path: PathBuf::from("HANDOFF.md"),
+            reason: "Success criteria are required".into(),
+        });
+    }
+    let markdown = format!(
+        r#"# HANDOFF
+
+## Goal
+{goal}
+
+## Scope
+1. Complete the goal above.
+
+## Out of scope
+- Anything not listed in the goal or success criteria.
+
+## Success criteria
+{success}
+
+## Constraints
+- One concern per task
+- Fail closed
+"#
+    );
+    Handoff::parse(&markdown)?;
+    Ok(markdown)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,5 +472,18 @@ mod tests {
     fn optional_headings_constant_covers_plan() {
         assert!(OPTIONAL_HEADINGS.contains(&"Principles"));
         assert!(OPTIONAL_HEADINGS.contains(&"Handoff notes"));
+    }
+
+    #[test]
+    fn handoff_from_goal_success_validates() {
+        let md = handoff_from_goal_success("Ship fork", "1. fork works\n").unwrap();
+        let h = Handoff::parse(&md).unwrap();
+        assert!(h.goal_oneline().contains("Ship fork"));
+    }
+
+    #[test]
+    fn handoff_from_goal_success_rejects_empty_goal() {
+        let err = handoff_from_goal_success("  ", "1. done").unwrap_err();
+        assert!(matches!(err, TskError::InvalidHandoff { .. }));
     }
 }
