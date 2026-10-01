@@ -23,7 +23,7 @@ orch-only `AGENT_BRIEF.md`.
 Canonical path: `~/tsk-tasks/<id>/workspace/HANDOFF.md` (sibling to a linked
 repo folder; inside `workspace/` for scratch).
 
-`.tsk/agent-notes.md` is a freeform scratchpad — **not** the contract.
+`.tsk/AGENT_NOTES.md` is a freeform scratchpad — **not** the contract.
 
 ## Resolve and read
 

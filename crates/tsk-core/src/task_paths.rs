@@ -8,6 +8,52 @@ use crate::xdg::expand;
 
 pub const SCRATCH_DIR_NAME: &str = "scratch";
 
+/// Canonical freeform scratchpad under `<task-home>/.tsk/`.
+pub const AGENT_NOTES_FILE_NAME: &str = "AGENT_NOTES.md";
+
+/// Legacy scratchpad name (migrated to [`AGENT_NOTES_FILE_NAME`] on first touch).
+pub const LEGACY_AGENT_NOTES_FILE_NAME: &str = "agent-notes.md";
+
+/// `~/tsk-tasks/<task-id>/.tsk/` — task-owned agent metadata.
+pub fn task_agent_dir(task_home: &Path) -> PathBuf {
+    task_home.join(".tsk")
+}
+
+/// Canonical path: `<task-home>/.tsk/AGENT_NOTES.md`.
+pub fn agent_notes_path(task_home: &Path) -> PathBuf {
+    task_agent_dir(task_home).join(AGENT_NOTES_FILE_NAME)
+}
+
+/// Ensure `.tsk/AGENT_NOTES.md` exists, renaming legacy `agent-notes.md` when needed.
+///
+/// Returns the canonical path. Fail closed on rename/write I/O errors.
+pub fn ensure_agent_notes(task_home: &Path, task_name: &str) -> crate::error::Result<PathBuf> {
+    let agent_dir = task_agent_dir(task_home);
+    std::fs::create_dir_all(&agent_dir).map_err(|source| crate::error::TskError::Write {
+        path: agent_dir.clone(),
+        source,
+    })?;
+    let notes_path = agent_notes_path(task_home);
+    let legacy = agent_dir.join(LEGACY_AGENT_NOTES_FILE_NAME);
+    if !notes_path.is_file() && legacy.is_file() {
+        std::fs::rename(&legacy, &notes_path).map_err(|source| crate::error::TskError::Write {
+            path: notes_path.clone(),
+            source,
+        })?;
+    }
+    if !notes_path.is_file() {
+        std::fs::write(
+            &notes_path,
+            format!("# {task_name}\n\nTask notes for agent and human.\n"),
+        )
+        .map_err(|source| crate::error::TskError::Write {
+            path: notes_path.clone(),
+            source,
+        })?;
+    }
+    Ok(notes_path)
+}
+
 /// `~/tsk-tasks/<task-id>/workspace/` — parent for all task checkouts.
 pub fn task_workspace_dir(task_home: &Path) -> PathBuf {
     task_home.join("workspace")
@@ -221,6 +267,41 @@ mod tests {
             task_id_from_managed_path(&PathBuf::from("/home/user/hypr-taskspace"), &base),
             None
         );
+    }
+
+    #[test]
+    fn agent_notes_path_is_under_tsk_dir() {
+        let home = PathBuf::from("/tmp/tsk-tasks/tabc");
+        assert_eq!(
+            agent_notes_path(&home),
+            PathBuf::from("/tmp/tsk-tasks/tabc/.tsk/AGENT_NOTES.md")
+        );
+    }
+
+    #[test]
+    fn ensure_agent_notes_migrates_legacy_filename() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("t1");
+        let agent = task_agent_dir(&home);
+        std::fs::create_dir_all(&agent).unwrap();
+        let legacy = agent.join(LEGACY_AGENT_NOTES_FILE_NAME);
+        std::fs::write(&legacy, "# old\n").unwrap();
+
+        let path = ensure_agent_notes(&home, "demo").unwrap();
+        assert_eq!(path, agent_notes_path(&home));
+        assert!(path.is_file());
+        assert!(!legacy.is_file());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# old\n");
+    }
+
+    #[test]
+    fn ensure_agent_notes_seeds_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("t2");
+        let path = ensure_agent_notes(&home, "fresh").unwrap();
+        assert!(path.is_file());
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.contains("# fresh"));
     }
 
     #[test]

@@ -127,10 +127,11 @@ pub use task_ids::{
     lookup_task, short_task_id, unique_id_prefix, workspace_tooltip_label, TaskLookup,
 };
 pub use task_paths::{
-    is_managed_task_checkout, is_scratch_workspace_path, linked_checkout_path,
-    scratch_checkout_path, sibling_checkout_path, sibling_workspace_name,
-    task_id_from_managed_path, task_workspace_dir, validate_checkout_suffix,
-    workspace_name_for_owned_checkout, SCRATCH_DIR_NAME,
+    agent_notes_path, ensure_agent_notes, is_managed_task_checkout, is_scratch_workspace_path,
+    linked_checkout_path, scratch_checkout_path, sibling_checkout_path, sibling_workspace_name,
+    task_agent_dir, task_id_from_managed_path, task_workspace_dir, validate_checkout_suffix,
+    workspace_name_for_owned_checkout, AGENT_NOTES_FILE_NAME, LEGACY_AGENT_NOTES_FILE_NAME,
+    SCRATCH_DIR_NAME,
 };
 pub use task_repo::{
     add_sibling_checkout, provision_task_checkout, ForkFrom, ResolvedTaskRepo, TaskRepoOptions,

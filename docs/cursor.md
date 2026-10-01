@@ -61,7 +61,7 @@ Task-owned agent metadata lives at the task home:
     HANDOFF.md           # structured contract (optional; TSK_HANDOFF)
     <repo>/              # linked checkout (scratch uses workspace/ itself)
   .tsk/
-    agent-notes.md       # freeform human/agent scratchpad
+    AGENT_NOTES.md       # freeform human/agent scratchpad
     agent-session.json   # future
 ```
 

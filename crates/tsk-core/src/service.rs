@@ -543,22 +543,7 @@ impl TaskService {
         let repo_path = resolved.checkout_path.clone();
         let repo_url = repo.resolve_url();
 
-        let agent_dir = task_home.join(".tsk");
-        std::fs::create_dir_all(&agent_dir).map_err(|source| TskError::Write {
-            path: agent_dir.clone(),
-            source,
-        })?;
-        let notes_path = agent_dir.join("agent-notes.md");
-        if !notes_path.is_file() {
-            std::fs::write(
-                &notes_path,
-                format!("# {name}\n\nTask notes for agent and human.\n"),
-            )
-            .map_err(|source| TskError::Write {
-                path: notes_path.clone(),
-                source,
-            })?;
-        }
+        let notes_path = crate::task_paths::ensure_agent_notes(&task_home, name)?;
 
         let (revision, local_files_from) =
             resolve_create_fork(&state, &resolved, cwd, &repo_options)?;
@@ -1268,6 +1253,11 @@ mod tests {
         assert_eq!(task.workspace_names()[9], format!("{}-10", task.id));
         assert_eq!(task.listed_at, task.created_at);
         assert!(task.agent_notes_path.as_ref().unwrap().is_file());
+        assert!(task
+            .agent_notes_path
+            .as_ref()
+            .unwrap()
+            .ends_with("AGENT_NOTES.md"));
         assert!(task.repo_path.is_dir());
         assert!(!task.repo_path.join(".git").exists());
         assert_eq!(
