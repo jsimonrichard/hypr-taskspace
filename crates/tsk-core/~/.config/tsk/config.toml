@@ -6,7 +6,6 @@ workspace_count = 10
 [tasks]
 base_dir = "~/tsk-tasks"
 workspaces_per_task = 10
-max_tasks = 9
 
 [distrobox]
 image = "quay.io/toolbx-images/arch-toolbox:latest"

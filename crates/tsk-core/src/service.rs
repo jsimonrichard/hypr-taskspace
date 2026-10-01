@@ -524,17 +524,6 @@ impl TaskService {
         handoff_markdown: Option<&str>,
     ) -> Result<Task> {
         let mut state = self.load_state()?;
-        let active_count = state
-            .tasks
-            .values()
-            .filter(|t| t.status != TaskStatus::Archived)
-            .count();
-        if active_count >= self.config.max_tasks as usize {
-            return Err(TskError::Other(format!(
-                "Maximum task limit ({}) reached",
-                self.config.max_tasks
-            )));
-        }
 
         let task_id = self.registry.unique_task_id(&state, name);
         let task_home = self.config.tasks_base_dir.join(&task_id);

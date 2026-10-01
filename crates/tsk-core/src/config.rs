@@ -23,7 +23,6 @@ workspace_count = 10
 [tasks]
 base_dir = "~/tsk-tasks"
 workspaces_per_task = 10
-max_tasks = 9
 
 [distrobox]
 image = "{image}"
@@ -74,7 +73,6 @@ workspace_count = 10
 [tasks]
 base_dir = "~/tsk-tasks"
 workspaces_per_task = 10
-max_tasks = 9
 
 [distrobox]
 image = "{image}"
@@ -123,7 +121,6 @@ pub struct TskConfig {
     pub global_workspace_slots: Vec<u32>,
     pub tasks_base_dir: PathBuf,
     pub workspaces_per_task: u32,
-    pub max_tasks: u32,
     pub distrobox_image: String,
     pub container_prefix: String,
     pub hyprland_enabled: bool,
@@ -149,7 +146,6 @@ impl Default for TskConfig {
             global_workspace_slots: Vec::new(),
             tasks_base_dir: expand("~/tsk-tasks"),
             workspaces_per_task: 10,
-            max_tasks: 9,
             distrobox_image: default_distrobox_image(),
             container_prefix: "tsk".into(),
             hyprland_enabled: true,
@@ -351,7 +347,6 @@ struct RawDefault {
 struct RawTasks {
     base_dir: Option<String>,
     workspaces_per_task: Option<u32>,
-    max_tasks: Option<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -545,9 +540,6 @@ fn parse_config(raw: RawConfig) -> TskConfig {
     }
     if let Some(n) = raw.tasks.workspaces_per_task {
         cfg.workspaces_per_task = n;
-    }
-    if let Some(n) = raw.tasks.max_tasks {
-        cfg.max_tasks = n;
     }
     if let Some(image) = raw.distrobox.image {
         cfg.distrobox_image = migrate_stale_distrobox_image(&image).unwrap_or(image);
