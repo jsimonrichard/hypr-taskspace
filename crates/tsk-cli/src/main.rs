@@ -2153,6 +2153,7 @@ fn cmd_task_delete(name_or_id: &str) -> Result<()> {
 
 fn cmd_task_list(json: bool, include_archived: bool) -> Result<()> {
     let svc = client()?;
+    let cfg = load_config()?;
     if json {
         let items = svc.tasks_for_menu()?;
         if include_archived {
@@ -2161,6 +2162,7 @@ fn cmd_task_list(json: bool, include_archived: bool) -> Result<()> {
             let archived: Vec<_> = archived_tasks
                 .into_iter()
                 .map(|t| {
+                    let goal = tsk_core::task_handoff_goal(&tsk_core::task_data_dir(&cfg, &t.id));
                     serde_json::json!({
                         "id": t.id,
                         "name": t.name,
@@ -2171,6 +2173,7 @@ fn cmd_task_list(json: bool, include_archived: bool) -> Result<()> {
                         "last_active_at": t.last_active_at,
                         "repo_path": t.repo_path,
                         "source_repo_path": t.source_repo_path,
+                        "goal": goal,
                     })
                 })
                 .collect();
@@ -2190,35 +2193,53 @@ fn cmd_task_list(json: bool, include_archived: bool) -> Result<()> {
         }
         return Ok(());
     }
-    let tasks = svc.list_active_tasks()?;
+    let mut tasks = svc.list_active_tasks()?;
+    tasks.sort_by(|a, b| a.cmp_access_order(b));
     if tasks.is_empty() && !include_archived {
         println!("No tasks.");
         return Ok(());
     }
     for t in tasks {
-        print_task_line(&t);
+        print_task_line(&cfg, &t);
     }
     if include_archived {
-        let archived = svc.list_archived_tasks()?;
+        let mut archived = svc.list_archived_tasks()?;
+        archived.sort_by(|a, b| a.cmp_access_order(b));
         if !archived.is_empty() {
             println!();
             println!("Archived:");
             for t in archived {
-                print_task_line(&t);
+                print_task_line(&cfg, &t);
             }
         }
     }
     Ok(())
 }
 
-fn print_task_line(t: &tsk_core::Task) {
+fn print_task_line(cfg: &tsk_core::TskConfig, t: &tsk_core::Task) {
+    let goal = tsk_core::task_handoff_goal(&tsk_core::task_data_dir(cfg, &t.id))
+        .unwrap_or_else(|| "—".into());
+    let age = t.last_active_age();
     println!(
-        "{:<24} {:<8}  {}  {}",
-        t.name,
+        "{:<20} {:<8} {:<10} {:<8}  {}  {}",
+        truncate_display(&t.name, 20),
         t.status.as_str(),
-        t.id,
+        age,
+        truncate_display(&t.id, 8),
+        truncate_display(&goal, 40),
         t.repo_path.display()
     );
+}
+
+fn truncate_display(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i >= max {
+            break;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn cmd_task_switch(name_or_id: &str) -> Result<()> {

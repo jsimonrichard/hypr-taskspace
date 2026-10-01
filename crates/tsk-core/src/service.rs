@@ -1150,6 +1150,7 @@ impl TaskService {
             last_active_at: None,
             repo_path: None,
             source_repo_path: None,
+            goal: None,
         });
 
         let mut tasks: Vec<&Task> = state
@@ -1160,6 +1161,7 @@ impl TaskService {
         tasks.sort_by(|a, b| a.cmp_access_order(b));
 
         for task in tasks {
+            let task_home = self.config.tasks_base_dir.join(&task.id);
             items.push(MenuTask {
                 id: task.id.clone(),
                 name: task.name.clone(),
@@ -1175,6 +1177,7 @@ impl TaskService {
                     .source_repo_path
                     .as_ref()
                     .map(|p| p.to_string_lossy().into_owned()),
+                goal: crate::handoff::task_handoff_goal(&task_home),
             });
         }
         Ok(items)
@@ -1204,6 +1207,9 @@ pub struct MenuTask {
     /// Linked source checkout when present (preferred `--repo-path` for Split).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_repo_path: Option<String>,
+    /// HANDOFF Goal one-liner when present and valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
 }
 
 pub fn menu_repo_name(task: &Task) -> Option<String> {

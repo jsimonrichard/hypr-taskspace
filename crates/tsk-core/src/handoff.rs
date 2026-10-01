@@ -117,6 +117,24 @@ impl Handoff {
     }
 }
 
+/// Goal one-liner from a task's HANDOFF.md, if present and valid.
+///
+/// Missing or invalid handoff → `None` (callers show "—" / omit; never invent a goal).
+pub fn task_handoff_goal(task_home: &Path) -> Option<String> {
+    let path = handoff_path(task_home);
+    match Handoff::read(&path) {
+        Ok(h) => {
+            let line = h.goal_oneline();
+            if line.is_empty() || line == "(no goal)" {
+                None
+            } else {
+                Some(line)
+            }
+        }
+        Err(_) => None,
+    }
+}
+
 /// Empty template with required headings (and optional ones present but blank).
 /// Does **not** pass validation until Goal / Success criteria are filled.
 pub fn handoff_template() -> String {

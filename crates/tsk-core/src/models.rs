@@ -97,6 +97,25 @@ impl Task {
             .then_with(|| self.name.to_lowercase().cmp(&other.name.to_lowercase()))
             .then_with(|| self.id.cmp(&other.id))
     }
+
+    /// Compact age since `last_active_at` for list output (`2h`, `3d`, …).
+    pub fn last_active_age(&self) -> String {
+        format_last_active_age(self.last_active_at)
+    }
+}
+
+/// Compact age since `at` for list output.
+pub fn format_last_active_age(at: DateTime<Utc>) -> String {
+    let secs = (Utc::now() - at).num_seconds().max(0);
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else if secs < 86400 {
+        format!("{}h", secs / 3600)
+    } else {
+        format!("{}d", secs / 86400)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
