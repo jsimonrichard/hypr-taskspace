@@ -1,5 +1,8 @@
 # Taskspace switch: skip same global last-workspace
 
+**Status (2026-10-01):** Implemented — `last_non_global_workspace` memory +
+`remembered_focus_slot_after_switch` on intentional taskspace switches.
+
 **Status (2026-09-23):** Deferred — noted from conversation; not implemented.
 
 ## Goal

@@ -21,9 +21,11 @@ tsk task current
 tsk task switch <name-or-id>
 tsk task new <name> [--repo-path PATH] [--scratch] [--from REV|--from-current|--from-workspace NAME]
 tsk task new <name> … --handoff FILE|-
+tsk task fork <name> [--no-worktree] [--goal … --success …] [--open-editor]
 tsk task handoff [id] [--validate]
 tsk task instruct [id] --from FILE|-
 tsk checkout add <suffix> [--from REV]
+tsk checkout update-stale [--task ID|PATH]
 tsk task editor | terminal | browser
 tsk install agents [--force]
 ```
@@ -38,7 +40,8 @@ tsk install agents [--force]
 
 - CLI: `tsk task fork <name>` (defaults to `--from-current`; `--no-worktree` for chat-only)
 - Also: `--from` / `--from-workspace` / `--handoff` / `--goal`+`--success` / `--open-editor`
-- Omarchy overlay: **Alt+S** Split (optional Write HANDOFF)
+- Omarchy overlay: **Alt+S** Split (optional Write HANDOFF / Chat only)
+- Stale jj WC: overlay prompts `tsk checkout update-stale` then retries
 - Sibling WC in same task: `tsk checkout add <suffix>` (default fork = current)
 
 ## Install agent skills

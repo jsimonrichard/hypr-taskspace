@@ -5,6 +5,9 @@ checkouts from `git worktree list` / `jj workspace list` (plus leftover
 `.jj` dirs that still point at the source). Folder names are not used.
 TUI is out of scope.
 
+**Related (2026-10-01):** Mid-flow sibling *tasks* use `tsk task fork` (and Omarchy
+Alt+S), not `checkout add`.
+
 ---
 
 ## Goal

@@ -1,5 +1,8 @@
 # Prompt to run `jj workspace update-stale` on stale errors
 
+**Status (2026-10-01):** Implemented — `is_jj_stale_error` + `tsk checkout update-stale`;
+Omarchy overlay offers consentful update-stale then retries the failed action once.
+
 **Status (2026-09-24):** Deferred — noted from conversation; not implemented.
 
 Related: `notes/overlay-command-errors.md` (surfaces stale jj messages in the

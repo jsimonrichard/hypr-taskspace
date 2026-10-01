@@ -1,5 +1,7 @@
 # No limit on open (active) tasks
 
+**Status (2026-10-01):** Implemented — `max_tasks` gate and config field removed.
+
 **Status (2026-09-25):** Deferred — noted from conversation; not implemented.
 
 ## Goal

@@ -136,6 +136,7 @@ tsk task instruct --from ./brief.md  # write/replace HANDOFF.md
 tsk checkout add review              # sibling worktree / jj workspace in this task
 tsk checkout add review --from main  # optional git commit-ish or jj revset
 tsk task list
+tsk task list --json                 # includes goal + last_active_at
 tsk task switch my-feature
 tsk task rename my-feature "Auth Fix v2"
 tsk task archive my-feature

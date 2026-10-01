@@ -4,6 +4,9 @@
 unchanged (`trunk()`/`main` for jj; source `HEAD` for git). TUI new-task form
 stays on `ForkFrom::Default` (out of scope here).
 
+**Related (2026-10-01):** `tsk task fork` defaults to `--from-current` and is the
+Omarchy Alt+S path.
+
 ---
 
 ## Goal
