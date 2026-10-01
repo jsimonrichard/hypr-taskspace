@@ -93,9 +93,18 @@ pub fn workspace_name_for_relative(state: &SessionState, relative: i32) -> Optio
 }
 
 pub fn remember_workspace(state: &mut SessionState, relative: i32) {
-    let key = state.taskspace_key();
-    state.last_workspace.insert(key, relative);
+    record_workspace_memory(state, &state.taskspace_key(), relative);
     refresh_monitor_slots(state);
+}
+
+/// Record last (and last non-global) slot for a taskspace key.
+pub(crate) fn record_workspace_memory(state: &mut SessionState, key: &str, relative: i32) {
+    state.last_workspace.insert(key.to_string(), relative);
+    if !is_global_workspace_slot(relative as u32, &state.global_workspace_slots) {
+        state
+            .last_non_global_workspace
+            .insert(key.to_string(), relative);
+    }
 }
 
 /// Update taskspace + slot memory after navigating to a resolved workspace name.
@@ -109,6 +118,7 @@ pub fn sync_workspace_slot(state: &mut SessionState, relative: i32) -> Option<St
 pub fn clear_navigation_memory(state: &mut SessionState) {
     state.last_monitor_workspace.clear();
     state.last_workspace.clear();
+    state.last_non_global_workspace.clear();
     state
         .last_workspace
         .insert(ContextMode::Default.as_str().into(), 1);
@@ -229,6 +239,19 @@ pub fn focus_last_workspace(state: &mut SessionState) -> Option<String> {
     result
 }
 
+/// Focus for an intentional taskspace switch, optionally skipping a same-global land.
+pub fn focus_last_workspace_after_switch(
+    state: &mut SessionState,
+    from_global_slot: Option<i32>,
+) -> Option<String> {
+    let relative = remembered_focus_slot_after_switch(state, from_global_slot);
+    let result = focus_relative_in_taskspace(state, relative);
+    if result.is_some() {
+        remember_workspace(state, relative);
+    }
+    result
+}
+
 /// Slot to focus when entering / restoring a taskspace.
 ///
 /// Global slots (e.g. `"1"`) are ordinary last-active locations for every
@@ -237,6 +260,29 @@ pub fn focus_last_workspace(state: &mut SessionState) -> Option<String> {
 fn remembered_focus_slot(state: &SessionState) -> i32 {
     let key = state.taskspace_key();
     state.last_workspace.get(&key).copied().unwrap_or(1)
+}
+
+/// Slot to focus after an intentional taskspace switch.
+///
+/// When leaving a global workspace and the destination's remembered last slot
+/// is that same global, prefer the destination's last non-global slot.
+fn remembered_focus_slot_after_switch(state: &SessionState, from_global_slot: Option<i32>) -> i32 {
+    let key = state.taskspace_key();
+    let dest = state.last_workspace.get(&key).copied().unwrap_or(1);
+    let Some(src) = from_global_slot else {
+        return dest;
+    };
+    if dest != src {
+        return dest;
+    }
+    if !is_global_workspace_slot(dest as u32, &state.global_workspace_slots) {
+        return dest;
+    }
+    state
+        .last_non_global_workspace
+        .get(&key)
+        .copied()
+        .unwrap_or(dest)
 }
 
 /// Refresh per-monitor slot memory from the current Hyprland layout.
@@ -404,16 +450,18 @@ fn should_treat_as_monitor_hotplug_from_layout(
 pub fn sync_monitors_to_taskspace(
     old_allowed: &[String],
     state: &mut SessionState,
+    from_global_slot: Option<i32>,
 ) -> Option<String> {
     hypr_log::scoped(
         format!("sync_monitors_to_taskspace → {}", state.taskspace_key()),
-        || sync_monitors_to_taskspace_inner(old_allowed, state),
+        || sync_monitors_to_taskspace_inner(old_allowed, state, from_global_slot),
     )
 }
 
 fn sync_monitors_to_taskspace_inner(
     old_allowed: &[String],
     state: &mut SessionState,
+    from_global_slot: Option<i32>,
 ) -> Option<String> {
     let new_allowed = allowed_workspace_names(state);
     if new_allowed.is_empty() {
@@ -421,13 +469,13 @@ fn sync_monitors_to_taskspace_inner(
     }
 
     if !hyprland::available() {
-        let relative = remembered_focus_slot(state);
+        let relative = remembered_focus_slot_after_switch(state, from_global_slot);
         return focus_relative_in_taskspace(state, relative);
     }
 
     let monitors = sort_monitors_by_layout(list_monitors_with_retry());
     if monitors.len() <= 1 {
-        let relative = remembered_focus_slot(state);
+        let relative = remembered_focus_slot_after_switch(state, from_global_slot);
         return focus_relative_in_taskspace(state, relative);
     }
 
@@ -463,6 +511,7 @@ fn sync_monitors_to_taskspace_inner(
         });
     }
 
+    let focus_slot = remembered_focus_slot_after_switch(state, from_global_slot);
     focused_monitor
         .as_deref()
         .and_then(|name| {
@@ -471,12 +520,7 @@ fn sync_monitors_to_taskspace_inner(
                 .find(|(monitor, _, _)| monitor == name)
                 .map(|(_, _, ws)| ws.clone())
         })
-        .or_else(|| {
-            workspace_name_at_relative(
-                &new_allowed,
-                state.last_workspace.get(&dest_key).copied().unwrap_or(1),
-            )
-        })
+        .or_else(|| workspace_name_at_relative(&new_allowed, focus_slot))
 }
 
 /// React to an external Hyprland workspace focus that crosses taskspaces.
@@ -520,7 +564,7 @@ fn sync_taskspace_from_external_inner(
     // re-emits `workspacev2` and can feedback with this same sync path.
     crate::context_sync::sync_from_workspace_name(state, workspace_name);
 
-    if sync_monitors_to_taskspace(old_allowed, state).is_none() {
+    if sync_monitors_to_taskspace(old_allowed, state, None).is_none() {
         hypr_log::scoped("fallback focus_last_workspace", || {
             focus_last_workspace(state);
         });
@@ -580,6 +624,13 @@ fn set_taskspace_inner(
     old_allowed: &[String],
     old_key: &str,
 ) -> Result<(), String> {
+    let source_slot = state.last_workspace.get(old_key).copied().or_else(|| {
+        // Fall back to active relative when memory is empty.
+        active_relative(state)
+    });
+    let from_global_slot = source_slot
+        .filter(|slot| is_global_workspace_slot(*slot as u32, &state.global_workspace_slots));
+
     if hyprland::available() {
         hypr_log::scoped(
             format!("capture layout for leaving taskspace {old_key}"),
@@ -624,9 +675,9 @@ fn set_taskspace_inner(
         }
     }
 
-    if sync_monitors_to_taskspace(old_allowed, state).is_none() {
+    if sync_monitors_to_taskspace(old_allowed, state, from_global_slot).is_none() {
         hypr_log::scoped("fallback focus_last_workspace", || {
-            focus_last_workspace(state);
+            focus_last_workspace_after_switch(state, from_global_slot);
         });
     }
     Ok(())
@@ -665,7 +716,7 @@ fn capture_monitor_layout(
     capture_monitor_slots(state, taskspace_key, allowed, monitors);
     if let Some(focused) = monitors.iter().find(|m| m.focused) {
         if let Some(slot) = relative_slot_in_allowed(&focused.workspace_name, allowed) {
-            state.last_workspace.insert(taskspace_key.to_string(), slot);
+            record_workspace_memory(state, taskspace_key, slot);
         }
     }
 }
@@ -712,7 +763,7 @@ fn persist_monitor_layout_from_hyprland(
             .and_then(|map| map.get(focused))
             .copied()
         {
-            state.last_workspace.insert(key, slot);
+            record_workspace_memory(state, &key, slot);
         }
     }
 }
@@ -1011,7 +1062,7 @@ fn adopt_active_slot_for_taskspace_switch(state: &mut SessionState) {
         "adopt slot {slot} during taskspace switch (active={})",
         active.name
     ));
-    state.last_workspace.insert(key.clone(), slot);
+    record_workspace_memory(state, &key, slot);
     refresh_monitor_slots(state);
 }
 
@@ -1283,6 +1334,35 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(remembered_focus_slot(&state), 1);
+    }
+
+    #[test]
+    fn switch_from_same_global_prefers_dest_non_global() {
+        let state = SessionState {
+            context_mode: ContextMode::Task,
+            current_task_id: Some("task-b".into()),
+            default_workspace_count: 10,
+            global_workspace_slots: vec![1],
+            last_workspace: HashMap::from([("task:task-b".into(), 1)]),
+            last_non_global_workspace: HashMap::from([("task:task-b".into(), 2)]),
+            ..Default::default()
+        };
+        assert_eq!(remembered_focus_slot_after_switch(&state, Some(1)), 2);
+        assert_eq!(remembered_focus_slot_after_switch(&state, None), 1);
+        assert_eq!(remembered_focus_slot_after_switch(&state, Some(3)), 1);
+    }
+
+    #[test]
+    fn switch_from_same_global_keeps_global_without_non_global_memory() {
+        let state = SessionState {
+            context_mode: ContextMode::Task,
+            current_task_id: Some("task-b".into()),
+            default_workspace_count: 10,
+            global_workspace_slots: vec![1],
+            last_workspace: HashMap::from([("task:task-b".into(), 1)]),
+            ..Default::default()
+        };
+        assert_eq!(remembered_focus_slot_after_switch(&state, Some(1)), 1);
     }
 
     #[test]

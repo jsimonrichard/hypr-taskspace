@@ -47,7 +47,7 @@ pub fn sync_from_workspace_name(state: &mut SessionState, name: &str) -> bool {
         let rel = (idx + 1) as i32;
         let key = state.taskspace_key();
         if state.last_workspace.get(&key).copied() != Some(rel) {
-            state.last_workspace.insert(key.clone(), rel);
+            crate::workspace_nav::record_workspace_memory(state, &key, rel);
             changed = true;
         }
         let before = state

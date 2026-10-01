@@ -139,6 +139,9 @@ pub struct SessionState {
     pub current_task_id: Option<String>,
     #[serde(default)]
     pub last_workspace: HashMap<String, i32>,
+    /// Per taskspace key: last remembered non-global slot (for switch-from-global).
+    #[serde(default)]
+    pub last_non_global_workspace: HashMap<String, i32>,
     /// Per taskspace key: monitor name → relative workspace slot (1-based).
     #[serde(default)]
     pub last_monitor_workspace: HashMap<String, HashMap<String, i32>>,

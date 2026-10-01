@@ -67,6 +67,7 @@ const REQUIRED_COLUMNS: &[(&str, &[&str])] = &[
             "last_desktop",
             "default_desktop_count",
             "last_monitor_workspace",
+            "last_non_global_workspace",
         ],
     ),
     (
@@ -204,6 +205,12 @@ impl Registry {
                 [],
             )?;
         }
+        if !cols.iter().any(|c| c == "last_non_global_workspace") {
+            conn.execute(
+                "ALTER TABLE session ADD COLUMN last_non_global_workspace TEXT NOT NULL DEFAULT '{}'",
+                [],
+            )?;
+        }
         let task_cols = table_columns(conn, "tasks")?;
         if !task_cols.iter().any(|c| c == "source_repo_path") {
             conn.execute("ALTER TABLE tasks ADD COLUMN source_repo_path TEXT", [])?;
@@ -236,6 +243,8 @@ impl Registry {
             serde_json::from_str(&session.last_desktop).unwrap_or_default();
         let last_monitor_workspace: HashMap<String, HashMap<String, i32>> =
             serde_json::from_str(&session.last_monitor_workspace).unwrap_or_default();
+        let last_non_global_workspace: HashMap<String, i32> =
+            serde_json::from_str(&session.last_non_global_workspace).unwrap_or_default();
 
         Ok(SessionState {
             context_mode: parse_context_mode(&session.context_mode),
@@ -245,6 +254,7 @@ impl Registry {
                 session.current_task_id
             },
             last_workspace,
+            last_non_global_workspace,
             last_monitor_workspace,
             default_workspace_count: self.config.default_workspace_count,
             global_workspace_slots: self.config.global_workspace_slots.clone(),
@@ -298,11 +308,12 @@ struct SessionRow {
     current_task_id: Option<String>,
     last_desktop: String,
     last_monitor_workspace: String,
+    last_non_global_workspace: String,
 }
 
 fn load_session(conn: &Connection) -> rusqlite::Result<SessionRow> {
     conn.query_row(
-        "SELECT context_mode, current_task_id, last_desktop, COALESCE(last_monitor_workspace, '{}') FROM session WHERE id = 1",
+        "SELECT context_mode, current_task_id, last_desktop, COALESCE(last_monitor_workspace, '{}'), COALESCE(last_non_global_workspace, '{}') FROM session WHERE id = 1",
         [],
         |row| {
             Ok(SessionRow {
@@ -310,6 +321,7 @@ fn load_session(conn: &Connection) -> rusqlite::Result<SessionRow> {
                 current_task_id: row.get(1)?,
                 last_desktop: row.get(2)?,
                 last_monitor_workspace: row.get(3)?,
+                last_non_global_workspace: row.get(4)?,
             })
         },
     )
@@ -366,14 +378,17 @@ fn write_session(conn: &Connection, state: &SessionState) -> Result<usize> {
         serde_json::to_string(&state.last_workspace).map_err(|e| TskError::Other(e.to_string()))?;
     let last_monitor_workspace = serde_json::to_string(&state.last_monitor_workspace)
         .map_err(|e| TskError::Other(e.to_string()))?;
+    let last_non_global_workspace = serde_json::to_string(&state.last_non_global_workspace)
+        .map_err(|e| TskError::Other(e.to_string()))?;
     Ok(conn.execute(
-        "UPDATE session SET context_mode = ?, current_task_id = ?, previous_context = NULL, previous_task_id = NULL, last_desktop = ?, default_desktop_count = ?, last_monitor_workspace = ? WHERE id = 1",
+        "UPDATE session SET context_mode = ?, current_task_id = ?, previous_context = NULL, previous_task_id = NULL, last_desktop = ?, default_desktop_count = ?, last_monitor_workspace = ?, last_non_global_workspace = ? WHERE id = 1",
         params![
             state.context_mode.as_str(),
             state.current_task_id,
             last_desktop,
             state.default_workspace_count as i32,
             last_monitor_workspace,
+            last_non_global_workspace,
         ],
     )?)
 }
