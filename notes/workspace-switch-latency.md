@@ -1,5 +1,9 @@
 # Workspace switch latency and dropped keypresses
 
+**Status (2026-12-05):** Hyprland 0.57 Lua dispatch strips the legacy `name:`
+prefix before `hl.dsp.*`. Measurements below are from 0.56.2, when the
+dispatcher string still contained `name:`.
+
 **Status (2026-09-14):** Section 1 (no pre-query) is in `/usr/bin/tsk` (rebuilt
 today). Idle `tsk workspace switch` is ~12ms. The remaining ~1s stalls are
 **not Hyprland/Omarchy compositor slowness** — raw `hyprctl dispatch` stays

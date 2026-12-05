@@ -47,7 +47,7 @@ The bar is the `tsk.taskspace` plugin. **SUPER+Tab** and the task label run `tsk
    Or use **`tsk install omarchy`** on Omarchy (Lua path above).
 
 3. Resolve keybind conflicts your way:
-   - **Omarchy**: unbinds live in `omarchy.lua`. Native workspace swipe gestures in `input.lua` should stay commented so tsk 3-finger swipes apply.
+   - **Omarchy**: unbinds live in `omarchy.lua`. That file unsets Omarchy's 3-finger left/right gestures before binding tsk's (Hyprland 0.57 errors if the previous gesture is still set). Native workspace swipe gestures in `input.lua` should stay commented so tsk 3-finger swipes apply.
    - **Emergency terminal**: on `.conf` installs, `SUPER+Ctrl+Return` opens a plain `xdg-terminal-exec` shell via `integrations/omarchy-escape-hatch.conf`.
 
 Because Hyprland uses the **last** matching bind, sourcing `bindings.conf` last (or `dofile` last in `bindings.lua`) overrides earlier workspace keys.

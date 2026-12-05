@@ -31,8 +31,10 @@ fn with_hypr_ipc<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
-/// Hyprland dispatch target for a workspace **name** (including default slots `"1"`…`"10"`).
-/// Numeric names must use `name:` — bare `3` is a per-monitor index, not workspace `"3"`.
+/// Legacy hyprctl dispatch target for a workspace **name** (including default slots `"1"`…`"10"`).
+/// Pre-0.57 hyprctl treats a bare number as a workspace ID, so numeric names use `name:`.
+/// Lua dispatch ([`lua_workspace`]) strips that prefix: Hyprland 0.57 selectors are the
+/// identity itself, and `name:` followed by a number is rejected.
 pub fn workspace_dispatch_arg(name: &str) -> String {
     format!("name:{name}")
 }
@@ -313,9 +315,13 @@ fn lua_quote(s: &str) -> String {
 }
 
 fn lua_workspace(target: &str) -> String {
-    // Keep `name:` — without it Hyprland treats the value as an ID/selector and
-    // named taskspaces (`auth-fix-2`) fail with "Bad workspace" and are never created.
-    lua_quote(target)
+    // Hyprland 0.57 selectors are the workspace identity (`2`, `auth-fix-2`).
+    // `name:` is an obsolete prefix and is rejected when the rest is numeric
+    // (`name:2` → invalid workspace). Callers still pass `workspace_dispatch_arg`
+    // so the non-Lua hyprctl path keeps the prefix.
+    // https://wiki.hypr.land/0.57.0/configuring/selectors/
+    let identity = target.strip_prefix("name:").unwrap_or(target);
+    lua_quote(identity)
 }
 
 /// Translate legacy hyprctl dispatcher argv into a Lua `hl.dsp.*` expression.
@@ -744,11 +750,15 @@ mod tests {
     fn lua_dispatch_focuses_named_workspace() {
         assert_eq!(
             lua_dispatch_expr(&["workspace", "name:3"]).as_deref(),
-            Some("hl.dsp.focus({ workspace = \"name:3\" })")
+            Some("hl.dsp.focus({ workspace = \"3\" })")
         );
         assert_eq!(
             lua_dispatch_expr(&["focusworkspaceoncurrentmonitor", "name:auth-1"]).as_deref(),
-            Some("hl.dsp.focus({ workspace = \"name:auth-1\", on_current_monitor = true })")
+            Some("hl.dsp.focus({ workspace = \"auth-1\", on_current_monitor = true })")
+        );
+        assert_eq!(
+            lua_dispatch_expr(&["workspace", "auth-fix-2"]).as_deref(),
+            Some("hl.dsp.focus({ workspace = \"auth-fix-2\" })")
         );
     }
 
@@ -756,12 +766,12 @@ mod tests {
     fn lua_dispatch_moves_and_focuses_windows() {
         assert_eq!(
             lua_dispatch_expr(&["movetoworkspace", "name:2"]).as_deref(),
-            Some("hl.dsp.window.move({ workspace = \"name:2\" })")
+            Some("hl.dsp.window.move({ workspace = \"2\" })")
         );
         assert_eq!(
             lua_dispatch_expr(&["movetoworkspacesilent", "name:4", "address:0xabc"]).as_deref(),
             Some(
-                "hl.dsp.window.move({ workspace = \"name:4\", follow = false, window = \"address:0xabc\" })"
+                "hl.dsp.window.move({ workspace = \"4\", follow = false, window = \"address:0xabc\" })"
             )
         );
         assert_eq!(

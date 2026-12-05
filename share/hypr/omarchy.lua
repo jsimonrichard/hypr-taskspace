@@ -60,6 +60,11 @@ o.bind("SUPER + bracketright", "Next workspace", run("workspace next"))
 o.bind("SUPER + mouse_up", "Next workspace", run("workspace next"))
 o.bind("SUPER + mouse_down", "Previous workspace", run("workspace prev"))
 
+-- Hyprland 0.57 rejects a second gesture on the same fingers and direction.
+-- Omarchy's default/hypr/gestures.lua already owns 3-finger left/right.
+hl.gesture({ fingers = 3, direction = "left", action = "unset" })
+hl.gesture({ fingers = 3, direction = "right", action = "unset" })
+
 hl.gesture({
   fingers = 3,
   direction = "left",
