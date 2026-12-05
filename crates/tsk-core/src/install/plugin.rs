@@ -51,8 +51,10 @@ const STOCK_MERGE_APP_ROWS: &str = r#"  function mergeAppRows() {
         action: "",
         provider: "",
         aliases: aliases,
+        searchTerms: [],
         when: "",
         checked: "",
+        disabled: "",
         order: 0
       })
     }
@@ -106,8 +108,10 @@ const PATCHED_MERGE_APP_ROWS: &str = r#"  function mergeAppRows() {
         action: "",
         provider: "",
         aliases: aliases,
+        searchTerms: [],
         when: "",
         checked: "",
+        disabled: "",
         order: 0
       })
     }
