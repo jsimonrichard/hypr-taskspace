@@ -24,9 +24,30 @@ refreshed_uids=" "
 # Hyprland sources /usr/share/tsk/hypr directly. omarchy-shell does not —
 # it loads ~/.config/omarchy/plugins/tsk.taskspace, a copy from
 # `tsk install omarchy`.
+# Hyprland's wl_socket for this instance → WAYLAND_DISPLAY. Empty if unknown.
+wayland_display_for() {
+  local user=$1 runtime=$2 sig=$3
+  runuser -u "$user" -- env \
+    XDG_RUNTIME_DIR="$runtime" \
+    HYPRLAND_INSTANCE_SIGNATURE="$sig" \
+    hyprctl instances -j 2>/dev/null \
+    | python3 -c '
+import json, sys
+sig = sys.argv[1]
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for inst in data:
+    if inst.get("instance") == sig and inst.get("wl_socket"):
+        print(inst["wl_socket"])
+        break
+' "$sig"
+}
+
 refresh_omarchy_plugin() {
   local user=$1 runtime=$2 sig=$3
-  local home dest overlay tsk_cmd src name group out rc
+  local home dest overlay tsk_cmd src name group out rc wayland_display
 
   home=$(getent passwd "$user" | cut -d: -f6) || return 0
   [[ -n $home ]] || return 0
@@ -57,10 +78,21 @@ refresh_omarchy_plugin() {
     rm -f "$tmp"
   done
 
+  # restart-cover.qml / quickshell need a Wayland display. The alpm hook's
+  # stripped env does not inherit the session's WAYLAND_DISPLAY.
+  wayland_display=$(wayland_display_for "$user" "$runtime" "$sig")
+  if [[ -z $wayland_display ]]; then
+    echo "hypr-taskspace: warning: Omarchy shell was not restarted (no WAYLAND_DISPLAY for instance $sig)." >&2
+    echo "Plugin files were updated. After unlock, run: omarchy restart shell" >&2
+    return 1
+  fi
+
   out=$(runuser -u "$user" -- env \
     PATH="/usr/bin:/usr/local/bin" \
     XDG_RUNTIME_DIR="$runtime" \
     HYPRLAND_INSTANCE_SIGNATURE="$sig" \
+    WAYLAND_DISPLAY="$wayland_display" \
+    QT_QPA_PLATFORM=wayland \
     DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
     OMARCHY_PATH="$omarchy_path" \
     omarchy restart shell 2>&1)
