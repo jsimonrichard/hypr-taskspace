@@ -423,6 +423,10 @@ pub fn install_menu_launch_prefix(
         actions.push(format!("menu clone missing {}", qml.display()));
         return Ok(actions);
     }
+    // Menu.qml imports MenuModel.js / BarWidget.qml from the clone dir. Refreshing
+    // only Menu.qml against a newer Omarchy leaves those companions stale and the
+    // menu dies on missing JS exports (Super+Space appears to do nothing).
+    actions.extend(refresh_cloned_menu_companions(&clone)?);
     if let Some(stock) = omarchy_menu_source_qml() {
         fs::copy(&stock, &qml).map_err(|source| TskError::Write {
             path: qml.clone(),
@@ -597,6 +601,28 @@ fn omarchy_path() -> PathBuf {
 fn omarchy_menu_source_qml() -> Option<PathBuf> {
     let path = omarchy_path().join("shell/plugins/menu/Menu.qml");
     path.is_file().then_some(path)
+}
+
+/// Stock menu companions that a clone must keep in lockstep with Menu.qml.
+/// `manifest.json` is intentionally omitted: it carries the clone id / omarchy metadata.
+const CLONED_MENU_COMPANIONS: &[&str] = &["MenuModel.js", "BarWidget.qml"];
+
+fn refresh_cloned_menu_companions(clone: &Path) -> Result<Vec<String>> {
+    let stock_dir = omarchy_path().join("shell/plugins/menu");
+    let mut actions = Vec::new();
+    for name in CLONED_MENU_COMPANIONS {
+        let stock = stock_dir.join(name);
+        if !stock.is_file() {
+            continue;
+        }
+        let dest = clone.join(name);
+        fs::copy(&stock, &dest).map_err(|source| TskError::Write {
+            path: dest.clone(),
+            source,
+        })?;
+        actions.push(format!("refreshed {} from {}", dest.display(), stock.display()));
+    }
+    Ok(actions)
 }
 
 fn js_string(s: &str) -> String {
