@@ -104,8 +104,6 @@ struct LaunchTarget {
     desktop_id: Option<String>,
     desktop: Option<DesktopEntry>,
     argv: Vec<String>,
-    /// Prefer `gtk-launch <id>.desktop` (Omarchy menu) over Exec argv.
-    gtk_launch: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -267,19 +265,21 @@ fn resolve_selected_or_default(
 }
 
 fn walker_launch_generic(ctx: &WalkerLaunchContext, target: &LaunchTarget) -> Result<()> {
-    let label = launch_label(target, &target.argv);
+    let mut target = target.clone();
+    inject_file_manager_folder(&mut target, &ctx.cwd);
+    let label = launch_label(&target, &target.argv);
     if let Some(uwsm_app) = command_v("uwsm-app") {
         let mut cmd = Command::new(&uwsm_app);
         apply_launch_env(&mut cmd, ctx);
         cmd.current_dir(&ctx.cwd);
-        cmd.args(uwsm_app_passthrough_args(target));
+        cmd.args(uwsm_app_passthrough_args(&target));
         return spawn_watched(cmd, label);
     }
     if let Some(uwsm) = command_v("uwsm") {
         let mut cmd = Command::new(&uwsm);
         apply_launch_env(&mut cmd, ctx);
         cmd.current_dir(&ctx.cwd);
-        cmd.args(uwsm_app_args(target));
+        cmd.args(uwsm_app_args(&target));
         return spawn_watched(cmd, label);
     }
 
@@ -300,6 +300,27 @@ fn walker_launch_generic(ctx: &WalkerLaunchContext, target: &LaunchTarget) -> Re
     cmd.current_dir(&ctx.cwd);
     cmd.args(&program_args);
     spawn_watched(cmd, label)
+}
+
+/// File managers often ignore process cwd and open Home; pass the tsk context
+/// folder as an argv path when the caller did not already supply one.
+fn inject_file_manager_folder(target: &mut LaunchTarget, folder: &Path) {
+    if !target.is_file_manager() {
+        return;
+    }
+    if !target.args_after_program().is_empty() {
+        return;
+    }
+    if target.argv.is_empty() {
+        // gtk-launch-only targets: synthesize argv from the desktop id so the
+        // path can ride along (uwsm_passthrough prefers argv when present).
+        if let Some(program) = target.selected_program() {
+            target.argv.push(program);
+        } else {
+            return;
+        }
+    }
+    target.argv.push(folder.to_string_lossy().into_owned());
 }
 
 fn launch_with_env(ctx: &WalkerLaunchContext, program: Option<&str>, args: &[&str]) -> Result<()> {
@@ -345,11 +366,9 @@ fn uwsm_app_passthrough_args(target: &LaunchTarget) -> Vec<String> {
 }
 
 fn uwsm_passthrough_command(target: &LaunchTarget) -> Vec<String> {
-    if target.gtk_launch {
-        if let Some(id) = target.desktop_id.as_deref() {
-            return vec!["gtk-launch".into(), desktop_file_name(id)];
-        }
-    }
+    // Prefer parsed Exec argv when we have it. `gtk-launch` often exits 0 as
+    // soon as it spawns the app, so watch-launch cannot tell success from a
+    // process that dies immediately afterward (Folio / other Qt file managers).
     if !target.argv.is_empty() {
         return target.argv.clone();
     }
@@ -581,7 +600,6 @@ impl LaunchTarget {
             desktop_id: None,
             desktop: None,
             argv: Vec::new(),
-            gtk_launch: false,
         }
     }
 
@@ -600,7 +618,6 @@ impl LaunchTarget {
                 desktop_id: Some(desktop.id.clone()),
                 desktop: Some(desktop),
                 argv,
-                gtk_launch: extras.is_empty(),
             });
         }
 
@@ -608,7 +625,6 @@ impl LaunchTarget {
             desktop_id: None,
             desktop: None,
             argv: args.iter().map(|s| s.to_string()).collect(),
-            gtk_launch: false,
         })
     }
 
@@ -623,6 +639,14 @@ impl LaunchTarget {
             return WalkerIntegration::TaskEditor;
         }
         WalkerIntegration::Generic
+    }
+
+    fn is_file_manager(&self) -> bool {
+        self.desktop.as_ref().is_some_and(|d| {
+            d.categories
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case("FileManager"))
+        })
     }
 
     fn is_terminal(&self) -> bool {
@@ -1050,7 +1074,6 @@ mod tests {
             desktop_id: None,
             desktop: None,
             argv: vec!["chromium".into(), "--new-window".into()],
-            gtk_launch: false,
         };
         assert_eq!(target.integration(), WalkerIntegration::TaskBrowser);
     }
@@ -1061,7 +1084,6 @@ mod tests {
             desktop_id: None,
             desktop: None,
             argv: vec!["cursor".into()],
-            gtk_launch: false,
         };
         assert_eq!(target.integration(), WalkerIntegration::TaskEditor);
     }
@@ -1079,7 +1101,6 @@ mod tests {
                 try_exec: None,
             }),
             argv: vec!["alacritty".into()],
-            gtk_launch: false,
         };
         assert_eq!(target.integration(), WalkerIntegration::TaskTerminal);
         assert!(target.opens_terminal_emulator());
@@ -1098,7 +1119,6 @@ mod tests {
                 try_exec: None,
             }),
             argv: vec!["/usr/bin/chromium".into()],
-            gtk_launch: false,
         };
         assert_eq!(target.integration(), WalkerIntegration::TaskBrowser);
         assert!(target.opens_browser_app());
@@ -1117,7 +1137,6 @@ mod tests {
                 try_exec: None,
             }),
             argv: vec!["cursor".into()],
-            gtk_launch: false,
         };
         assert_eq!(target.integration(), WalkerIntegration::TaskEditor);
         assert!(target.opens_editor_app());
@@ -1137,7 +1156,6 @@ mod tests {
                 try_exec: None,
             }),
             argv: vec!["/usr/bin/code".into()],
-            gtk_launch: false,
         };
         assert_eq!(target.integration(), WalkerIntegration::TaskEditor);
         assert_eq!(target.selected_program().as_deref(), Some("/usr/bin/code"));
@@ -1149,7 +1167,6 @@ mod tests {
             desktop_id: Some("com.visualstudio.code".into()),
             desktop: None,
             argv: Vec::new(),
-            gtk_launch: false,
         };
         assert_eq!(target.selected_program().as_deref(), Some("code"));
     }
@@ -1167,7 +1184,6 @@ mod tests {
                 try_exec: None,
             }),
             argv: vec!["firefox".into()],
-            gtk_launch: false,
         };
         assert_eq!(target.integration(), WalkerIntegration::TaskBrowser);
         assert_eq!(target.selected_program().as_deref(), Some("firefox"));
@@ -1194,7 +1210,6 @@ mod tests {
                 "/usr/bin/code".into(),
                 "--new-window".into(),
             ],
-            gtk_launch: false,
         };
         assert_eq!(target.selected_program().as_deref(), Some("/usr/bin/code"));
         assert_eq!(target.args_after_program(), &["--new-window".to_string()]);
@@ -1206,7 +1221,6 @@ mod tests {
             desktop_id: None,
             desktop: None,
             argv: vec!["bash".into(), "-lc".into(), "echo hi".into()],
-            gtk_launch: false,
         };
         assert!(!target.opens_terminal_emulator());
     }
@@ -1231,7 +1245,6 @@ mod tests {
                 ..Default::default()
             }),
             argv: vec!["/usr/bin/todoist".into()],
-            gtk_launch: false,
         };
         assert_eq!(launch_label(&target, &target.argv), "Todoist");
     }
@@ -1248,7 +1261,6 @@ mod tests {
             desktop_id: None,
             desktop: None,
             argv: argv.clone(),
-            gtk_launch: false,
         };
         assert_eq!(launch_label(&target, &argv), "todoist --no-sandbox");
     }
@@ -1259,7 +1271,6 @@ mod tests {
             desktop_id: None,
             desktop: None,
             argv: vec!["todoist".into(), "--no-sandbox".into()],
-            gtk_launch: false,
         };
         assert_eq!(
             uwsm_app_args(&target),
@@ -1285,7 +1296,6 @@ mod tests {
                 "/usr/bin/todoist".into(),
                 "--no-sandbox".into(),
             ],
-            gtk_launch: false,
         };
         assert_eq!(
             uwsm_app_args(&target),
@@ -1306,7 +1316,6 @@ mod tests {
             desktop_id: Some("todoist".into()),
             desktop: None,
             argv: Vec::new(),
-            gtk_launch: false,
         };
         assert_eq!(
             uwsm_app_args(&target),
@@ -1315,17 +1324,94 @@ mod tests {
     }
 
     #[test]
-    fn uwsm_app_passthrough_uses_gtk_launch_for_desktop_id() {
+    fn uwsm_app_passthrough_prefers_exec_argv_over_gtk_launch() {
+        let target = LaunchTarget {
+            desktop_id: Some("folio".into()),
+            desktop: Some(DesktopEntry {
+                id: "folio".into(),
+                name: Some("Files".into()),
+                exec: Some("folio %U".into()),
+                categories: vec![
+                    "System".into(),
+                    "FileTools".into(),
+                    "FileManager".into(),
+                ],
+                ..Default::default()
+            }),
+            argv: vec!["folio".into()],
+        };
+        assert_eq!(
+            uwsm_app_passthrough_args(&target),
+            vec!["--", "folio"]
+        );
+    }
+
+    #[test]
+    fn uwsm_app_passthrough_uses_gtk_launch_when_argv_empty() {
         let target = LaunchTarget {
             desktop_id: Some("chromium".into()),
             desktop: None,
-            argv: vec!["/usr/bin/chromium".into()],
-            gtk_launch: true,
+            argv: Vec::new(),
         };
         assert_eq!(
             uwsm_app_passthrough_args(&target),
             vec!["--", "gtk-launch", "chromium.desktop"]
         );
+    }
+
+    #[test]
+    fn file_manager_gets_context_folder_when_no_path_passed() {
+        let mut target = LaunchTarget {
+            desktop_id: Some("folio".into()),
+            desktop: Some(DesktopEntry {
+                id: "folio".into(),
+                name: Some("Files".into()),
+                exec: Some("folio %U".into()),
+                categories: vec!["FileManager".into()],
+                ..Default::default()
+            }),
+            argv: vec!["folio".into()],
+        };
+        inject_file_manager_folder(&mut target, Path::new("/tmp/task-checkout"));
+        assert_eq!(target.argv, vec!["folio", "/tmp/task-checkout"]);
+        assert_eq!(
+            uwsm_app_passthrough_args(&target),
+            vec!["--", "folio", "/tmp/task-checkout"]
+        );
+    }
+
+    #[test]
+    fn file_manager_keeps_caller_path() {
+        let mut target = LaunchTarget {
+            desktop_id: Some("folio".into()),
+            desktop: Some(DesktopEntry {
+                id: "folio".into(),
+                name: Some("Files".into()),
+                exec: Some("folio %U".into()),
+                categories: vec!["FileManager".into()],
+                ..Default::default()
+            }),
+            argv: vec!["folio".into(), "/home/me/Downloads".into()],
+        };
+        inject_file_manager_folder(&mut target, Path::new("/tmp/task-checkout"));
+        assert_eq!(target.argv, vec!["folio", "/home/me/Downloads"]);
+    }
+
+    #[test]
+    fn non_file_manager_does_not_get_context_folder() {
+        let mut target = LaunchTarget {
+            desktop_id: Some("omacalc".into()),
+            desktop: Some(DesktopEntry {
+                id: "omacalc".into(),
+                name: Some("Calculator".into()),
+                exec: Some("omacalc".into()),
+                categories: vec!["Utility".into()],
+                ..Default::default()
+            }),
+            argv: vec!["omacalc".into()],
+        };
+        inject_file_manager_folder(&mut target, Path::new("/tmp/task-checkout"));
+        assert_eq!(target.argv, vec!["omacalc"]);
     }
 
     #[test]
