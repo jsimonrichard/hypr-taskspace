@@ -6,6 +6,11 @@
 # session (or any other `omarchy restart shell` failure) fails this hook
 # with a warning — the package is already installed, but the running
 # overlay is still the previous QML.
+#
+# Also heals a named-vs-numeric workspace split: legacy `workspace name:N`
+# created a second workspace whose name is the digit string "N" (negative
+# id) while Lua/0.57 dispatch focuses the real numeric workspace N. Keybinds
+# then look empty. See heal_named_numeric_workspaces below.
 
 shopt -s nullglob
 
@@ -43,6 +48,180 @@ for inst in data:
         print(inst["wl_socket"])
         break
 ' "$sig"
+}
+
+# Move windows off orphaned named workspaces whose names are pure digits
+# (id < 0, name "2") onto the numeric workspace of the same slot. Address-
+# targeted window.move is unreliable here; focus the orphan then move the
+# active window. Best-effort: never fails the hook.
+heal_named_numeric_workspaces() {
+  local user=$1 runtime=$2 sig=$3
+
+  runuser -u "$user" -- env \
+    PATH="/usr/bin:/usr/local/bin" \
+    XDG_RUNTIME_DIR="$runtime" \
+    HYPRLAND_INSTANCE_SIGNATURE="$sig" \
+    HOME="$(getent passwd "$user" | cut -d: -f6)" \
+    python3 - <<'PY'
+import json
+import os
+import subprocess
+import sys
+import time
+
+
+def hypr(args):
+    return subprocess.run(
+        ["hyprctl", *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def hypr_j(args):
+    result = hypr(args)
+    if result.returncode != 0 or not result.stdout.strip():
+        raise RuntimeError(
+            (result.stderr or result.stdout or "hyprctl failed").strip()
+        )
+    return json.loads(result.stdout)
+
+
+def uses_lua():
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    if os.path.isfile(os.path.join(home, ".config/hypr/hyprland.lua")):
+        return True
+    info = hypr(["systeminfo"])
+    return "configProvider: lua" in (info.stdout or "")
+
+
+def quote(value):
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+LUA = uses_lua()
+
+
+def dispatch_lua(expr):
+    return hypr(["dispatch", expr])
+
+
+def dispatch_legacy(*parts):
+    return hypr(["dispatch", *parts])
+
+
+def rename_workspace(ws_id, name):
+    if LUA:
+        return dispatch_lua(
+            f"hl.dsp.workspace.rename({{ workspace = {ws_id}, name = {quote(name)} }})"
+        )
+    return hypr(["keyword", "workspace", f"{ws_id},name:{name}"])
+
+
+def focus_workspace(name):
+    if LUA:
+        return dispatch_lua(f"hl.dsp.focus({{ workspace = {quote(name)} }})")
+    # Named identity (including tsk-orphan-N); digit slots use name: under legacy.
+    target = name if not name.isdigit() else f"name:{name}"
+    return dispatch_legacy("workspace", target)
+
+
+def move_active_to_numeric(slot):
+    if LUA:
+        return dispatch_lua(f"hl.dsp.window.move({{ workspace = {slot} }})")
+    return dispatch_legacy("movetoworkspace", str(slot))
+
+
+def list_digit_named_orphans():
+    orphans = []
+    for workspace in hypr_j(["workspaces", "-j"]):
+        ws_id = workspace.get("id")
+        name = str(workspace.get("name") or "")
+        if (
+            isinstance(ws_id, int)
+            and ws_id < 0
+            and name.isdigit()
+            and int(name) >= 0
+        ):
+            orphans.append((ws_id, name, int(name)))
+    return orphans
+
+
+try:
+    previous = hypr_j(["activeworkspace", "-j"])
+    previous_name = str(previous.get("name") or "")
+except Exception:
+    sys.exit(0)
+
+try:
+    orphans = list_digit_named_orphans()
+except Exception as err:
+    print(f"hypr-taskspace: warning: workspace heal skipped ({err}).", file=sys.stderr)
+    sys.exit(0)
+
+if not orphans:
+    sys.exit(0)
+
+moved = 0
+# Rename first so focus("N") cannot resolve to the orphan.
+renamed = []
+for ws_id, name, slot in orphans:
+    temp = f"tsk-orphan-{slot}"
+    result = rename_workspace(ws_id, temp)
+    if result.returncode != 0:
+        print(
+            f"hypr-taskspace: warning: could not rename workspace id={ws_id} name={name!r}.",
+            file=sys.stderr,
+        )
+        continue
+    renamed.append((temp, slot))
+
+for temp, slot in renamed:
+    # Drain every client still on the temporary name.
+    for _ in range(64):
+        try:
+            clients = hypr_j(["clients", "-j"])
+        except Exception:
+            break
+        remaining = [
+            client
+            for client in clients
+            if str((client.get("workspace") or {}).get("name") or "") == temp
+        ]
+        if not remaining:
+            break
+        focus_workspace(temp)
+        time.sleep(0.05)
+        move_active_to_numeric(slot)
+        time.sleep(0.05)
+        moved += 1
+
+# Restore prior focus when possible. If we were on a digit orphan, land on
+# the numeric slot that now holds those windows.
+restore = previous_name
+if previous_name.isdigit() or previous_name.startswith("tsk-orphan-"):
+    digit = (
+        previous_name
+        if previous_name.isdigit()
+        else previous_name.removeprefix("tsk-orphan-")
+    )
+    if digit.isdigit():
+        restore = digit
+if restore:
+    if LUA:
+        dispatch_lua(f"hl.dsp.focus({{ workspace = {quote(restore)} }})")
+    elif restore.isdigit():
+        dispatch_legacy("workspace", restore)
+    else:
+        focus_workspace(restore)
+
+print(
+    f"hypr-taskspace: healed {len(renamed)} named/numeric workspace split(s), "
+    f"moved {moved} window move(s).",
+    file=sys.stderr,
+)
+PY
 }
 
 refresh_omarchy_plugin() {
@@ -128,6 +307,10 @@ for socket in /run/user/*/hypr/*/.socket.sock; do
     XDG_RUNTIME_DIR="$runtime" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
     systemctl --user try-restart tskd.service >/dev/null 2>&1 || true
+
+  # After tskd restarts onto Lua/0.57 dispatch, collapse any leftover
+  # name:N orphans onto numeric N so SUPER+N shows the old windows.
+  heal_named_numeric_workspaces "$user" "$runtime" "$sig" || true
 
   if [[ $refreshed_uids == *" $uid "* ]]; then
     continue
