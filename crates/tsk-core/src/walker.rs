@@ -970,10 +970,24 @@ fn parse_desktop_file(path: &Path, id: &str) -> Option<DesktopEntry> {
     Some(entry)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExecQuote {
+    None,
+    Single,
+    Double,
+}
+
+/// Split a desktop entry `Exec` value into arguments.
+///
+/// The desktop entry spec quotes an argument with double quotes, and those
+/// quote characters are not part of the argument. A backslash escapes the
+/// next character, so `\"` inside quotes is a literal quote. Single quotes
+/// are quoting too: GLib accepts them, and `gtk-launch` is the launcher
+/// these argv must agree with.
 fn parse_desktop_exec(exec: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     let mut current = String::new();
-    let mut in_single = false;
+    let mut quote = ExecQuote::None;
     let mut escaped = false;
     let mut chars = exec.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -984,7 +998,7 @@ fn parse_desktop_exec(exec: &str) -> Result<Vec<String>> {
             escaped = false;
             continue;
         }
-        if ch == '%' && !in_single {
+        if ch == '%' && quote != ExecQuote::Single {
             if let Some(&next) = chars.peek() {
                 if is_exec_field_code(next) || next == '%' {
                     chars.next();
@@ -992,18 +1006,24 @@ fn parse_desktop_exec(exec: &str) -> Result<Vec<String>> {
                 }
             }
         }
-        match ch {
-            '\\' => escaped = true,
-            '\'' if !in_single => in_single = true,
-            '\'' if in_single => in_single = false,
-            ' ' | '\t' if !in_single => {
+        match (ch, quote) {
+            ('\\', _) => escaped = true,
+            ('"', ExecQuote::None) => quote = ExecQuote::Double,
+            ('"', ExecQuote::Double) => quote = ExecQuote::None,
+            ('\'', ExecQuote::None) => quote = ExecQuote::Single,
+            ('\'', ExecQuote::Single) => quote = ExecQuote::None,
+            (' ' | '\t', ExecQuote::None) => {
                 if !current.is_empty() {
                     out.push(take(&mut current));
                 }
             }
-            _ if !in_single || ch != '\'' => current.push(ch),
-            _ => {}
+            _ => current.push(ch),
         }
+    }
+    if quote != ExecQuote::None {
+        return Err(TskError::Other(format!(
+            "invalid desktop Exec line: unclosed quote in {exec}"
+        )));
     }
     if !current.is_empty() {
         out.push(current);
@@ -1063,9 +1083,46 @@ mod tests {
     }
 
     #[test]
-    fn parse_desktop_exec_handles_quotes() {
+    fn parse_desktop_exec_handles_single_quotes() {
         let argv = parse_desktop_exec("cursor '/some path'").unwrap();
         assert_eq!(argv, vec!["cursor", "/some path"]);
+    }
+
+    #[test]
+    fn parse_desktop_exec_strips_double_quotes() {
+        let argv =
+            parse_desktop_exec(r#"omarchy-launch-webapp "https://focus.toggl.com/calendar""#)
+                .unwrap();
+        assert_eq!(
+            argv,
+            vec!["omarchy-launch-webapp", "https://focus.toggl.com/calendar",]
+        );
+    }
+
+    #[test]
+    fn parse_desktop_exec_keeps_spaces_inside_double_quotes() {
+        let argv = parse_desktop_exec(r#"cursor "/some path""#).unwrap();
+        assert_eq!(argv, vec!["cursor", "/some path"]);
+    }
+
+    #[test]
+    fn parse_desktop_exec_unescapes_quote_inside_double_quotes() {
+        let argv = parse_desktop_exec(r#"app "say \"hi\"""#).unwrap();
+        assert_eq!(argv, vec!["app", "say \"hi\""]);
+    }
+
+    #[test]
+    fn parse_desktop_exec_keeps_the_other_quote_literal() {
+        let double_quoted = parse_desktop_exec(r#"app "it's fine""#).unwrap();
+        assert_eq!(double_quoted, vec!["app", "it's fine"]);
+        let single_quoted = parse_desktop_exec(r#"app 'say "hi"'"#).unwrap();
+        assert_eq!(single_quoted, vec!["app", "say \"hi\""]);
+    }
+
+    #[test]
+    fn parse_desktop_exec_rejects_unclosed_quote() {
+        let err = parse_desktop_exec(r#"app "https://example.com"#).unwrap_err();
+        assert!(err.to_string().contains("unclosed quote"), "{err}");
     }
 
     #[test]
@@ -1331,19 +1388,12 @@ mod tests {
                 id: "folio".into(),
                 name: Some("Files".into()),
                 exec: Some("folio %U".into()),
-                categories: vec![
-                    "System".into(),
-                    "FileTools".into(),
-                    "FileManager".into(),
-                ],
+                categories: vec!["System".into(), "FileTools".into(), "FileManager".into()],
                 ..Default::default()
             }),
             argv: vec!["folio".into()],
         };
-        assert_eq!(
-            uwsm_app_passthrough_args(&target),
-            vec!["--", "folio"]
-        );
+        assert_eq!(uwsm_app_passthrough_args(&target), vec!["--", "folio"]);
     }
 
     #[test]
